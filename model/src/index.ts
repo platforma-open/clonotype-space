@@ -23,6 +23,7 @@ import {
 } from "@platforma-sdk/model";
 import { blockDataModel } from "./dataModel";
 import { getDefaultBlockLabel } from "./label";
+import { applyParams, templateParams } from "./params";
 import type { BlockArgs, BlockData } from "./types";
 
 type Column = PColumn<DataInfo<TreeNodeAccessor> | TreeNodeAccessor | PColumnValues | undefined>;
@@ -84,34 +85,8 @@ function getAnchoredClonotypeProps(
 
 export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind })
 
-  // Inverse of `init` — the same fields, projected back out for template export.
-  // `graphStateUMAP` and `alignmentModel` are view state and never cross the
-  // boundary: they say how one result was being looked at, not how to produce
-  // it. Both modes' fields go out as they stand; the off-mode ones are inert
-  // until the mode is switched back, and dropping them would lose a
-  // configuration the user actually set.
-  .templateParams((data) => ({
-    inputAnchor: data.inputAnchor,
-    filterRef: data.filterRef,
-    embeddingRef: data.embeddingRef,
-
-    inputMode: data.inputMode,
-    sequencesRef: data.sequencesRef,
-    sequenceType: data.sequenceType,
-    umap_neighbors: data.umap_neighbors,
-    umap_min_dist: data.umap_min_dist,
-
-    sequenceLabels: data.sequenceLabels,
-    selectedEmbeddingLabel: data.selectedEmbeddingLabel,
-
-    directPerformanceSettings: data.directPerformanceSettings,
-    cpu: data.cpu,
-    mem: data.mem,
-    requireGpu: data.requireGpu,
-    gpuMemory: data.gpuMemory,
-
-    customBlockLabel: data.customBlockLabel,
-  }))
+  .templateParams(templateParams)
+  .applyParams(applyParams)
 
   .args<BlockArgs>((data) => {
     if (data.inputAnchor === undefined) throw new Error("Input dataset is required");
