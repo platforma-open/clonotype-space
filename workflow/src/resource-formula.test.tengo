@@ -101,3 +101,55 @@ TestApplyRoutesByInputMode := func() {
     test.isEqual(_gib(128), _eval(seq.calls.spec.onCPU.ram, "input.tsv", 0, 1000000000))        // lineCount -> cap
     test.isEqual(_gib(16),  _eval(seq.calls.spec.onCPU.ram, "input.tsv", 100 * _gib(1), 0))     // size ignored -> floor
 }
+
+// -------- fallbacks: what runs when the UMAP exec fails -------------------------
+
+_gpuArgs := { directPerformanceSettings: true, requireGpu: true, cpu: 8, mem: 32, gpuMemory: 16 }
+
+// A real exec builder, shaped like the UMAP one: an output, then the allocation of apply().
+_umapBuilder := func(args, inputMode) {
+    return rf.apply(exec.builder().cmd("umap").saveFile("umap.tsv"), args, inputMode)
+}
+
+TestUsesGpu := func() {
+    test.isTrue(rf.usesGpu(_gpuArgs, true), "direct + requireGpu on a GPU backend")
+    test.isFalse(rf.usesGpu(_gpuArgs, false), "no GPU on the backend: apply() took onCPU")
+    test.isFalse(rf.usesGpu({ directPerformanceSettings: true, requireGpu: false }, true), "direct without GPU")
+    test.isFalse(rf.usesGpu({ requireGpu: true }, true), "data-driven sizing asks for no GPU")
+}
+
+TestCpuOnly := func() {
+    b := _mock()
+    rf.cpuOnly(b, { mem: 48, cpu: 6, gpuMemory: 24 }, 2)
+
+    spec := b.calls.spec
+    test.isEqual("96GiB", spec.onCPU.ram)
+    test.isEqual(6, spec.onCPU.cpu)
+    test.isTrue(is_undefined(spec.onGPU), "the CPU plan requests no GPU")
+}
+
+// A CPU plan retries OOM (and a Python MemoryError) with more RAM, in both sizing modes.
+TestWithFallbacksCpuPlan := func() {
+    for mode in ["embedding", "sequence-features"] {
+        b := rf.withFallbacksOn(_umapBuilder({}, mode), {}, false)
+        entries := b._fallbackEntries()
+        test.isEqual("oomRetry1", entries.OOM[0].name)
+        test.isTrue(is_undefined(entries.GPUMissed), "a CPU plan has no GPU to miss")
+    }
+
+    direct := { directPerformanceSettings: true, requireGpu: false, cpu: 6, mem: 48 }
+    b := rf.withFallbacksOn(_umapBuilder(direct, "embedding"), direct, false)
+    test.isEqual("oomRetry1", b._fallbackEntries().OOM[0].name)
+}
+
+// A GPU plan falls back to the direct CPU allocation when no GPU comes in time, and to twice its RAM
+// on a host OOM; the CPU plan keeps its own OOM retry.
+TestWithFallbacksGpuPlan := func() {
+    b := rf.withFallbacksOn(_umapBuilder(_gpuArgs, "embedding"), _gpuArgs, true)
+    entries := b._fallbackEntries()
+
+    test.isEqual("cpuOnly", entries.GPUMissed[0].name)
+    test.isEqual("cpuMoreRam", entries.OOM[0].name)
+    test.isEqual("oomRetry1", entries.GPUMissed[0].builder._fallbackEntries().OOM[0].name)
+    test.isTrue(is_undefined(entries.SoftwareError), "a GPU plan has no OOM retry, so no memory-error handlers")
+}

@@ -84,14 +84,15 @@ self.body(func(args) {
             arg("--n-jobs").argExpr("{system.cpu}")
     }
 
-    // UMAP software execution
-    umapClones := builder.
+    builder = builder.
         saveFile("umap.tsv").
         saveFile("skipped_clonotypes_summary.txt").
         saveStdoutStream().
-        // saveStdoutContent().
-        cache(24 * 60 * 60 * 1000).
-        run()
+        cache(24 * 60 * 60 * 1000)
+
+    // What runs when the UMAP exec fails (OOM retries, GPU -> CPU) lives in :resource-formula next
+    // to the sizing. Set after the outputs: every handler saves what the root saves.
+    umapClones := resourceFormula.withFallbacks(builder, args).run()
 
     // Get stdout output and UMAP file now while we have the raw exec object
     umapOutput := umapClones.getStdoutStream()
