@@ -1,5 +1,7 @@
 # @platforma-open/milaboratories.clonotype-space.workflow
 
+## 3.12.0
+
 ## 3.11.2
 
 ### Patch Changes

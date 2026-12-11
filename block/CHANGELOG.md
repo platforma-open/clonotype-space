@@ -1,5 +1,12 @@
 # @platforma-open/milaboratories.clonotype-space
 
+## 3.12.0
+
+### Patch Changes
+
+- 77f0488: The block can now take params onto an existing block: every setting the params carry is written from them, while the UMAP plot and alignment view state are kept.
+- 69a798c: Update the block SDK (model, UI, test) to 1.97.
+
 ## 3.11.2
 
 ### Patch Changes
