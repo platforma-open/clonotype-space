@@ -1,5 +1,45 @@
 # @platforma-open/milaboratories.clonotype-space.ui
 
+## 3.12.0
+
+### Patch Changes
+
+- 69a798c: Update the block SDK (model, UI, test) to 1.97.
+- Updated dependencies [77f0488]
+- Updated dependencies [69a798c]
+  - @platforma-open/milaboratories.clonotype-space.model@3.12.0
+
+## 3.11.2
+
+### Patch Changes
+
+- cfab465: update sdk
+- Updated dependencies [cfab465]
+  - @platforma-open/milaboratories.clonotype-space.model@3.11.2
+
+## 3.11.1
+
+### Patch Changes
+
+- @platforma-open/milaboratories.clonotype-space.model@3.11.1
+
+## 3.11.0
+
+### Minor Changes
+
+- d9868e9: Multiple Sequence Alignment: the Sequence Columns list now offers only text columns keyed by the input dataset's own clonotype or variant axis. With an Amplicon Profiling input, the known-variant sequence (keyed by the known-variant axis) was offered and selected by default next to the variant sequence, and the alignment failed with "some of axes sets are disjoint"; mutation counts (AA mutations, Mutations to known) were offered as sequences. A saved selection that is no longer offered falls back to the defaults. SDK upgrade.
+
+### Patch Changes
+
+- Updated dependencies [d9868e9]
+  - @platforma-open/milaboratories.clonotype-space.model@3.11.0
+
+## 3.10.1
+
+### Patch Changes
+
+- @platforma-open/milaboratories.clonotype-space.model@3.10.1
+
 ## 3.10.0
 
 ### Minor Changes

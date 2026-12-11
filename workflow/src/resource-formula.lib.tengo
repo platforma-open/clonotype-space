@@ -84,24 +84,56 @@ apply := func(builder, args, inputMode) {
     return builder
 }
 
-// needsCpuFallback(args) -> true when apply() asked for a GPU (direct mode with requireGpu).
-needsCpuFallback := func(args) {
+// usesGpu(args, hasGpu) -> true when apply() takes the onGPU allocation: direct settings with
+// requireGpu, on a backend with a GPU (hasGpu: exec.hasGpu). Data-driven sizing asks for no GPU.
+usesGpu := func(args, hasGpu) {
     direct := !is_undefined(args.directPerformanceSettings) && args.directPerformanceSettings
-    return direct && !is_undefined(args.requireGpu) && args.requireGpu
+    return direct && !is_undefined(args.requireGpu) && args.requireGpu && hasGpu
 }
 
-// cpuOnly(builder, args) -> builder with the direct-mode CPU allocation only: the plan that runs
-// when the backend reports that no GPU came in time (GPUMissed fallback).
-cpuOnly := func(builder, args) {
+// cpuOnly(builder, args, ramFactor) -> builder with the CPU allocation of the direct settings only,
+// ramFactor times their RAM.
+cpuOnly := func(builder, args, ramFactor) {
     return builder.resources({
-        onCPU: {cpu: args.cpu, ram: string(args.mem) + "GiB" }
+        onCPU: {cpu: args.cpu, ram: string(args.mem * ramFactor) + "GiB" }
     })
+}
+
+// OOM_RETRY_MULTIPLIER: each OOM retry asks 1.5x the RAM of the attempt before (two retries: 1.5x,
+// 2.25x). The SDK default of 2x would turn the 128GiB ceiling of the sequence-feature formula into a
+// 512GiB request no node has.
+OOM_RETRY_MULTIPLIER := 1.5
+
+// withFallbacks(builder, args) / withFallbacksOn(builder, args, hasGpu) -> builder with what runs when the UMAP exec fails. Call it after
+// every output is declared: a handler is a copy of the builder and must save what the root saves.
+//   CPU plan: oomRetry() — an OOM kill or a Python MemoryError (main.py) runs again with 1.5x, then
+//             2.25x the RAM.
+//   GPU plan: GPUMissed (no GPU node in time) -> cpuOnly: the direct CPU allocation, with the same
+//             OOM retry; OOM (host RAM) -> cpuMoreRam: the direct CPU allocation with twice the RAM.
+//             main.py itself falls back from cuML to CPU when VRAM is short.
+withFallbacksOn := func(builder, args, hasGpu) {
+    if !usesGpu(args, hasGpu) {
+        return builder.oomRetry().oomRetryMultiplier(OOM_RETRY_MULTIPLIER)
+    }
+    cpuPlan := cpuOnly(builder.copy(), args, 1).oomRetry().oomRetryMultiplier(OOM_RETRY_MULTIPLIER)
+    cpuMoreRam := cpuOnly(builder.copy(), args, 2)
+    return builder.fallbacks({
+        GPUMissed: [{ name: "cpuOnly", builder: cpuPlan }],
+        OOM: [{ name: "cpuMoreRam", builder: cpuMoreRam }]
+    })
+}
+
+withFallbacks := func(builder, args) {
+    return withFallbacksOn(builder, args, exec.hasGpu)
 }
 
 export {
     apply: apply,
-    needsCpuFallback: needsCpuFallback,
+    withFallbacks: withFallbacks,
+    // Exported for unit tests (resource-formula.test.tengo).
+    usesGpu: usesGpu,
     cpuOnly: cpuOnly,
+    withFallbacksOn: withFallbacksOn,
     // Exported for unit tests (resource-formula.test.tengo).
     resourcesEmbeddings: resourcesEmbeddings,
     resourcesSeqFeatures: resourcesSeqFeatures

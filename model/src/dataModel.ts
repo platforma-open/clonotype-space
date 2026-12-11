@@ -38,27 +38,34 @@ export const blockDataModel = new DataModelBuilder({ kind })
     graphStateUMAP: uiState?.graphStateUMAP ?? defaultGraphState(),
     alignmentModel: uiState?.alignmentModel ?? {},
   }))
-  // `params` is absent when a block is created by hand rather than from a
-  // template, so every field the contract carries keeps its own default.
-  // `graphStateUMAP` and `alignmentModel` are outside the contract — they are
-  // how one user was looking at one result, not the recipe to reproduce it.
-  .init(({ params }) => ({
-    customBlockLabel: params?.customBlockLabel ?? "",
-    inputAnchor: params?.inputAnchor,
-    filterRef: params?.filterRef,
-    inputMode: params?.inputMode ?? "sequence-features", // embedding mode is opt-in
-    sequencesRef: params?.sequencesRef ?? [],
-    sequenceLabels: params?.sequenceLabels ?? [],
-    sequenceType: params?.sequenceType ?? "aminoacid",
-    embeddingRef: params?.embeddingRef,
-    selectedEmbeddingLabel: params?.selectedEmbeddingLabel ?? "",
-    umap_neighbors: params?.umap_neighbors ?? 15,
-    umap_min_dist: params?.umap_min_dist ?? 0.5,
-    directPerformanceSettings: params?.directPerformanceSettings ?? false,
-    cpu: params?.cpu ?? 8,
-    mem: params?.mem ?? 64,
-    requireGpu: params?.requireGpu ?? false,
-    gpuMemory: params?.gpuMemory,
+  // Defaults only: the block declares `applyParams`, so data from params is
+  // `applyParams(defaults, params)` and `init` is never called with params.
+  .init(defaultBlockData);
+
+/**
+ * The data of a block nobody has configured yet. `graphStateUMAP` and
+ * `alignmentModel` are outside the contract: they are how one user was looking
+ * at one result, not the recipe to reproduce it.
+ */
+export function defaultBlockData(): BlockData {
+  return {
+    customBlockLabel: "",
+    inputAnchor: undefined,
+    filterRef: undefined,
+    inputMode: "sequence-features", // embedding mode is opt-in
+    sequencesRef: [],
+    sequenceLabels: [],
+    sequenceType: "aminoacid",
+    embeddingRef: undefined,
+    selectedEmbeddingLabel: "",
+    umap_neighbors: 15,
+    umap_min_dist: 0.5,
+    directPerformanceSettings: false,
+    cpu: 8,
+    mem: 64,
+    requireGpu: false,
+    gpuMemory: undefined,
     graphStateUMAP: defaultGraphState(),
     alignmentModel: {},
-  }));
+  };
+}

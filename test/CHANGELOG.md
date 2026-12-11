@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-space.test
 
+## 2.3.3
+
+### Patch Changes
+
+- 69a798c: Update the block SDK (model, UI, test) to 1.97.
+
 ## 2.3.2
 
 ### Patch Changes
