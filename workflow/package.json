@@ -1,6 +1,6 @@
 {
   "name": "@platforma-open/milaboratories.clonotype-space.workflow",
-  "version": "3.12.0",
+  "version": "3.13.0",
   "private": true,
   "description": "Block Workflow",
   "type": "module",

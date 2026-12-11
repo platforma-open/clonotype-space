@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-space.ui
 
+## 3.13.0
+
+### Patch Changes
+
+- @platforma-open/milaboratories.clonotype-space.model@3.13.0
+
 ## 3.12.0
 
 ### Patch Changes

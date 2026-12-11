@@ -1,5 +1,7 @@
 # @platforma-open/milaboratories.clonotype-space.model
 
+## 3.13.0
+
 ## 3.12.0
 
 ### Minor Changes

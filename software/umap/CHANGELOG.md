@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-space.umap
 
+## 2.19.1
+
+### Patch Changes
+
+- 690d013: SDK upgrade: refreshed dependencies.
+
 ## 2.19.0
 
 ### Minor Changes
