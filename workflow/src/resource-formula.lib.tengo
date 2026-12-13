@@ -28,7 +28,8 @@ resourcesEmbeddings := func(builder) {
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(f.gib(4)).between(4, 16).staticFallback(8),
-            ram: size.plus(f.gib(12)).between(f.gib(16), f.gib(48)).staticFallback(f.gib(20))
+            // 2x measured need
+            ram: "8GiB"
         }/*,
         onGPU: {
             cpu: 4,
@@ -44,7 +45,8 @@ resourcesSeqFeatures := func(builder) {
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(250000).between(4, 16).staticFallback(8),
-            ram: size.times(4096).plus(f.gib(8)).between(f.gib(16), f.gib(128)).staticFallback(f.gib(64))
+            // 2x measured need, with 16 workers or with 500 neighbours
+            ram: size.times(1700).plus(f.gib(17)).staticFallback(f.gib(64))
         }/*,
         onGPU: {
             cpu: 4,
