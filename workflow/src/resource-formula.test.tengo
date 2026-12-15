@@ -35,7 +35,7 @@ _mock := func() {
 
 TestResourcesEmbeddings := func() {
     b := _mock()
-    rf.resourcesEmbeddings(b)
+    rf.resourcesEmbeddings(b, 1280)
     spec := b.calls.spec
     F := "input.parquet"
 
@@ -44,8 +44,12 @@ TestResourcesEmbeddings := func() {
     test.isEqual(16, _eval(spec.onCPU.cpu, F, 100 * _gib(1), 0))    // huge -> cap
     test.isEqual(8,  f.fallbackOf(spec.onCPU.cpu))
 
-    // onCPU.ram = 8GiB fixed (streaming: peak is fit-sample bounded, independent of N)
-    test.isEqual("8GiB", spec.onCPU.ram)
+    // onCPU.ram = 3GiB + 6.4MiB per dimension, at least 8GiB; 20GiB when the length is unknown
+    test.isEqual("11264MiB", spec.onCPU.ram)
+    test.isEqual("8192MiB", rf.embeddingsRam(640))
+    test.isEqual("19456MiB", rf.embeddingsRam(2560))
+    test.isEqual("11264MiB", rf.embeddingsRam("1280"))
+    test.isEqual("20GiB", rf.embeddingsRam(undefined))
 
     test.isTrue(is_undefined(spec.onGPU), "data-driven embeddings request CPU only")
 }
@@ -86,10 +90,10 @@ TestApplyDirectNoGpu := func() {
 // -------- apply: data-driven mode routes by inputMode ------------------------
 
 TestApplyRoutesByInputMode := func() {
-    // embedding -> resourcesEmbeddings: onCPU.ram is fixed; onCPU.cpu reacts to SIZE.
+    // embedding -> resourcesEmbeddings: onCPU.ram follows args.dims; onCPU.cpu reacts to SIZE.
     emb := _mock()
-    rf.apply(emb, {}, "embedding")
-    test.isEqual("8GiB", emb.calls.spec.onCPU.ram)
+    rf.apply(emb, { dims: 2560 }, "embedding")
+    test.isEqual("19456MiB", emb.calls.spec.onCPU.ram)
     test.isEqual(16, _eval(emb.calls.spec.onCPU.cpu, "input.parquet", 100 * _gib(1), 0))       // size -> cap
 
     // sequence-features -> resourcesSeqFeatures: onCPU.ram reacts to LINECOUNT, ignores size.

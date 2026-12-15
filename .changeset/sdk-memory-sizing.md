@@ -6,5 +6,5 @@
 "@platforma-open/milaboratories.clonotype-space.kind": patch
 ---
 
-- UMAP on sequences asks for memory that covers many parallel workers and high neighbour counts, with no upper limit; UMAP on embeddings asks for a fixed 8 GiB
+- UMAP on sequences asks for memory that covers many parallel workers and high neighbour counts, with no upper limit; UMAP on embeddings asks for memory that follows the embedding vector length, at least 8 GiB
 - Small bug fixes and improvements
