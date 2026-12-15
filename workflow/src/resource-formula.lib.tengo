@@ -17,18 +17,30 @@
 exec := import("@platforma-sdk/workflow-tengo:exec")
 f := exec.formula
 
-// Embeddings: sized off the parquet byte size (f.size).
+// Embeddings: CPU count sized off the parquet byte size (f.size), RAM off the vector length.
 // onCPU.ram: main.py streams the embedding matrix (never loads the full N x D), so the CPU peak is
 // bounded by the fit sample (~max_sequences x D) plus the PCA fit, independent of N — hence a floor +
 // small size margin, NOT the old 12x eager-load multiple. onGPU.vram stays size-scaled: the reduced
 // N x k device array + the per-batch IncrementalPCA buffers still grow with input size (the raw N x D
 // matrix is never resident on the device).
-resourcesEmbeddings := func(builder) {
+// embeddingsRam(dims) -> the CPU RAM request for an embedding of vector length dims.
+// 2x measured need, which follows the vector length and not the row count: 3 GiB + 6.4 MiB per
+// dimension, at least 8 GiB. Without a known length: 20 GiB, enough for 2560 dimensions.
+embeddingsRam := func(dims) {
+    d := is_undefined(dims) ? undefined : int(dims)
+    if is_undefined(d) || d <= 0 {
+        return "20GiB"
+    }
+    mib := 3072 + (64 * d + 9) / 10
+    return string(mib < 8192 ? 8192 : mib) + "MiB"
+}
+
+resourcesEmbeddings := func(builder, dims) {
     size := f.size("input")
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(f.gib(4)).between(4, 16).staticFallback(8),
-            ram: size.plus(f.gib(12)).between(f.gib(16), f.gib(48)).staticFallback(f.gib(20))
+            ram: embeddingsRam(dims)
         }/*,
         onGPU: {
             cpu: 4,
@@ -44,7 +56,8 @@ resourcesSeqFeatures := func(builder) {
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(250000).between(4, 16).staticFallback(8),
-            ram: size.times(4096).plus(f.gib(8)).between(f.gib(16), f.gib(128)).staticFallback(f.gib(64))
+            // 2x measured need, with 16 workers or with 500 neighbours
+            ram: size.times(1700).plus(f.gib(17)).staticFallback(f.gib(64))
         }/*,
         onGPU: {
             cpu: 4,
@@ -77,7 +90,7 @@ apply := func(builder, args, inputMode) {
     }
 
     if inputMode == "embedding" {
-        builder = resourcesEmbeddings(builder)
+        builder = resourcesEmbeddings(builder, args.dims)
     } else {
         builder = resourcesSeqFeatures(builder)
     }
@@ -136,5 +149,6 @@ export {
     withFallbacksOn: withFallbacksOn,
     // Exported for unit tests (resource-formula.test.tengo).
     resourcesEmbeddings: resourcesEmbeddings,
+    embeddingsRam: embeddingsRam,
     resourcesSeqFeatures: resourcesSeqFeatures
 }
