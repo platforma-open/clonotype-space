@@ -3,26 +3,15 @@
 // Resources can be set two ways:
 //   - data-driven (default): RAM / CPU / GPU scale with the input via exec.formula.
 //   - direct: the user typed explicit RAM / CPU / GPU values in the UI.
-// In both, a GPU is requested only when one is available. The data-driven path
-// passes both .resources({ onCPU, onGPU }) blocks — the SDK reads exec.hasGpu at
-// workflow render time and takes the onGPU allocation on a GPU-capable backend,
-// the onCPU one otherwise. In direct mode the user additionally chooses whether
-// to ask for a GPU at all.
-//
-// The UMAP software (software/umap/src/main.py) silently falls back from cuML/GPU
-// to CPU compute when CUDA is missing or VRAM is short. So the GPU path never asks
-// for a bare host: it requests a floored, data-scaled host RAM plus a fixed core
-// count, enough for a CPU fallback to make progress instead of crawling on 1 core.
+// Automatic sizing runs on CPU. Direct settings can request a GPU when available.
 
+limits := import("@platforma-sdk/workflow-tengo:exec.limits")
+queues := import("@platforma-sdk/workflow-tengo:exec.constants")
+units := import("@platforma-sdk/workflow-tengo:units")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 f := exec.formula
 
 // Embeddings: CPU count sized off the parquet byte size (f.size), RAM off the vector length.
-// onCPU.ram: main.py streams the embedding matrix (never loads the full N x D), so the CPU peak is
-// bounded by the fit sample (~max_sequences x D) plus the PCA fit, independent of N — hence a floor +
-// small size margin, NOT the old 12x eager-load multiple. onGPU.vram stays size-scaled: the reduced
-// N x k device array + the per-batch IncrementalPCA buffers still grow with input size (the raw N x D
-// matrix is never resident on the device).
 // embeddingsRam(dims) -> the CPU RAM request for an embedding of vector length dims.
 // 2x measured need, which follows the vector length and not the row count: 3 GiB + 6.4 MiB per
 // dimension, at least 8 GiB. Without a known length: 20 GiB, enough for 2560 dimensions.
@@ -74,7 +63,7 @@ apply := func(builder, args, inputMode) {
     useGPU := !is_undefined(args.requireGpu) && args.requireGpu
 
     if direct {
-        ram := string(args.mem) + "GiB"
+        ram := int(args.mem * units.GiB)
 
         if useGPU {
             vram := is_undefined(args.gpuMemory) ?  "16GiB": string(args.gpuMemory) + "GiB"
@@ -108,23 +97,32 @@ usesGpu := func(args, hasGpu) {
 // ramFactor times their RAM.
 cpuOnly := func(builder, args, ramFactor) {
     return builder.resources({
-        onCPU: {cpu: args.cpu, ram: string(args.mem * ramFactor) + "GiB" }
+        onCPU: {cpu: args.cpu, ram: int(args.mem * units.GiB) * ramFactor }
     })
 }
 
 // OOM_RETRY_MULTIPLIER: each OOM retry asks 1.5x the RAM of the attempt before (two retries: 1.5x,
-// 2.25x). The SDK default of 2x would turn the 128GiB ceiling of the sequence-feature formula into a
-// 512GiB request no node has.
+// 2.25x). The smaller multiplier keeps retries for large sequence inputs within reach of more nodes.
 OOM_RETRY_MULTIPLIER := 1.5
 
-// withFallbacks(builder, args) / withFallbacksOn(builder, args, hasGpu) -> builder with what runs when the UMAP exec fails. Call it after
+// withFallbacks(builder, args) / withFallbacksOn(builder, args, hasGpu, canRetry) -> builder with what runs when the UMAP exec fails. Call it after
 // every output is declared: a handler is a copy of the builder and must save what the root saves.
 //   CPU plan: oomRetry() — an OOM kill or a Python MemoryError (main.py) runs again with 1.5x, then
 //             2.25x the RAM.
 //   GPU plan: GPUMissed (no GPU node in time) -> cpuOnly: the direct CPU allocation, with the same
 //             OOM retry; OOM (host RAM) -> cpuMoreRam: the direct CPU allocation with twice the RAM.
 //             main.py itself falls back from cuML to CPU when VRAM is short.
-withFallbacksOn := func(builder, args, hasGpu) {
+withFallbacksOn := func(builder, args, hasGpu, canRetry) {
+    // A backend without OOM reporting would start with the largest retry.
+    // Keep the CPU alternative if the requested GPU is unavailable.
+    if !canRetry {
+        if !usesGpu(args, hasGpu) {
+            return builder
+        }
+        return builder.fallbacks({
+            GPUMissed: [{ name: "cpuOnly", builder: cpuOnly(builder.copy(), args, 1) }]
+        })
+    }
     if !usesGpu(args, hasGpu) {
         return builder.oomRetry().oomRetryMultiplier(OOM_RETRY_MULTIPLIER)
     }
@@ -137,7 +135,7 @@ withFallbacksOn := func(builder, args, hasGpu) {
 }
 
 withFallbacks := func(builder, args) {
-    return withFallbacksOn(builder, args, exec.hasGpu)
+    return withFallbacksOn(builder, args, exec.hasGpu, limits.oomFallbacksSupported(queues.HEAVY_QUEUE))
 }
 
 export {
