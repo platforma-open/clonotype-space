@@ -168,5 +168,6 @@ TestFractionalRam := func() {
     args := { directPerformanceSettings: true, cpu: 4, mem: 4.5 }
     b := rf.withFallbacksOn(_umapBuilder(args, "embedding"), args, false, true)
     test.isEqual(_gib(9) / 2, b._ramRequest())
+    test.isEqual(string(_gib(27) / 4) + "b", b._fallbackEntries().OOM[0].builder._ramRequest())
     test.isEqual("oomRetry1", b._fallbackEntries().OOM[0].name)
 }

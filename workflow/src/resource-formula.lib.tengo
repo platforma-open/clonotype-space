@@ -5,8 +5,8 @@
 //   - direct: the user typed explicit RAM / CPU / GPU values in the UI.
 // Automatic sizing runs on CPU. Direct settings can request a GPU when available.
 
-limits := import("@platforma-sdk/workflow-tengo:exec.limits")
-queues := import("@platforma-sdk/workflow-tengo:exec.constants")
+execLimits := import("@platforma-sdk/workflow-tengo:exec.limits")
+execConstants := import("@platforma-sdk/workflow-tengo:exec.constants")
 units := import("@platforma-sdk/workflow-tengo:units")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 f := exec.formula
@@ -30,12 +30,7 @@ resourcesEmbeddings := func(builder, dims) {
         onCPU: {
             cpu: size.dividedBy(f.gib(4)).between(4, 16).staticFallback(8),
             ram: embeddingsRam(dims)
-        }/*,
-        onGPU: {
-            cpu: 4,
-            ram: size.times(6).plus(f.gib(2)).between(f.gib(4), f.gib(64)).staticFallback(f.gib(16)),
-            vram: size.times(8).plus(f.gib(2)).between(f.gib(6), f.gib(48)).staticFallback(f.gib(16))
-        }*/
+        }
     })
 }
 
@@ -47,12 +42,7 @@ resourcesSeqFeatures := func(builder) {
             cpu: size.dividedBy(250000).between(4, 16).staticFallback(8),
             // 2x measured need, with 16 workers or with 500 neighbours
             ram: size.times(1700).plus(f.gib(17)).staticFallback(f.gib(64))
-        }/*,
-        onGPU: {
-            cpu: 4,
-            ram: size.times(1024).plus(f.gib(2)).between(f.gib(4), f.gib(64)).staticFallback(f.gib(16)),
-            vram: size.times(512).plus(f.gib(2)).between(f.gib(6), f.gib(48)).staticFallback(f.gib(16))
-        }*/
+        }
     })
 }
 
@@ -63,17 +53,17 @@ apply := func(builder, args, inputMode) {
     useGPU := !is_undefined(args.requireGpu) && args.requireGpu
 
     if direct {
-        ram := int(args.mem * units.GiB)
+        ramOverrideBytes := int(args.mem * units.GiB)
 
         if useGPU {
             vram := is_undefined(args.gpuMemory) ?  "16GiB": string(args.gpuMemory) + "GiB"
             return builder.resources({
-                onCPU: {cpu: args.cpu, ram: ram },
-                onGPU: {cpu: args.cpu, ram: ram, vram: vram }
+                onCPU: {cpu: args.cpu, ram: ramOverrideBytes },
+                onGPU: {cpu: args.cpu, ram: ramOverrideBytes, vram: vram }
             })
         } else {
             return builder.resources({
-                onCPU: {cpu: args.cpu, ram: ram }
+                onCPU: {cpu: args.cpu, ram: ramOverrideBytes }
             })
         }
     }
@@ -96,8 +86,9 @@ usesGpu := func(args, hasGpu) {
 // cpuOnly(builder, args, ramFactor) -> builder with the CPU allocation of the direct settings only,
 // ramFactor times their RAM.
 cpuOnly := func(builder, args, ramFactor) {
+    ramOverrideBytes := int(args.mem * units.GiB)
     return builder.resources({
-        onCPU: {cpu: args.cpu, ram: int(args.mem * units.GiB) * ramFactor }
+        onCPU: {cpu: args.cpu, ram: ramOverrideBytes * ramFactor }
     })
 }
 
@@ -135,7 +126,7 @@ withFallbacksOn := func(builder, args, hasGpu, canRetry) {
 }
 
 withFallbacks := func(builder, args) {
-    return withFallbacksOn(builder, args, exec.hasGpu, limits.oomFallbacksSupported(queues.HEAVY_QUEUE))
+    return withFallbacksOn(builder, args, exec.hasGpu, execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE))
 }
 
 export {
@@ -145,7 +136,6 @@ export {
     usesGpu: usesGpu,
     cpuOnly: cpuOnly,
     withFallbacksOn: withFallbacksOn,
-    // Exported for unit tests (resource-formula.test.tengo).
     resourcesEmbeddings: resourcesEmbeddings,
     embeddingsRam: embeddingsRam,
     resourcesSeqFeatures: resourcesSeqFeatures
