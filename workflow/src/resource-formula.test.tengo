@@ -36,7 +36,7 @@ _mock := func() {
 
 TestResourcesEmbeddings := func() {
     b := _mock()
-    rf.resourcesEmbeddings(b, 1280)
+    rf.apply(b, { dims: 1280 }, "embedding")
     spec := b.calls.spec
     F := "input.parquet"
 
@@ -47,10 +47,6 @@ TestResourcesEmbeddings := func() {
 
     // onCPU.ram = 3GiB + 6.4MiB per dimension, at least 8GiB; 20GiB when the length is unknown
     test.isEqual("11264MiB", spec.onCPU.ram)
-    test.isEqual("8192MiB", rf.embeddingsRam(640))
-    test.isEqual("19456MiB", rf.embeddingsRam(2560))
-    test.isEqual("11264MiB", rf.embeddingsRam("1280"))
-    test.isEqual("20GiB", rf.embeddingsRam(undefined))
 
     test.isTrue(is_undefined(spec.onGPU), "data-driven embeddings request CPU only")
 }
@@ -59,7 +55,7 @@ TestResourcesEmbeddings := func() {
 
 TestResourcesSeqFeatures := func() {
     b := _mock()
-    rf.resourcesSeqFeatures(b)
+    rf.apply(b, {}, "sequence-features")
     spec := b.calls.spec
     F := "input.tsv"
 
@@ -186,4 +182,36 @@ TestFractionalRam := func() {
     test.isEqual(_gib(9) / 2, b._ramRequest())
     test.isEqual(string(_gib(27) / 4) + "b", b._fallbackEntries().OOM[0].builder._ramRequest())
     _checkRequests(b, [_gib(9) / 2, _gib(27) / 4, _gib(81) / 8])
+}
+
+TestNeighbourMemory := func() {
+    sequence := func(n) {
+        b := _mock()
+        rf.apply(b, { umap_neighbors: n }, "sequence-features")
+        return _eval(b.calls.spec.onCPU.ram, "input.tsv", 0, 4000000)
+    }
+    embedding := func(n, dims) {
+        b := _mock()
+        rf.apply(b, { umap_neighbors: n, dims: dims }, "embedding")
+        return b.calls.spec.onCPU.ram
+    }
+
+    // Keep the original request through 15 neighbours.
+    test.isEqual(_gib(17) + 1700 * 4000000, sequence(15))
+    test.isEqual(sequence(15), sequence(2))
+    test.isEqual("8192MiB", embedding(15, 640))
+    test.isEqual("11264MiB", embedding(15, "1280"))
+    test.isEqual("20480MiB", embedding(15, undefined))
+    // 112 neighbours is one fifth of the way from 15 to 500.
+    test.isEqual(sequence(15) + 14 * 97 * 4000000, sequence(112))
+    test.isEqual("9995MiB", embedding(112, 640))
+    // Stress cases at 500 neighbours, with the unknown-length fallback also scaled.
+    test.isEqual(_gib(17) + 8490 * 4000000, sequence(500))
+    test.isEqual("17204MiB", embedding(500, 640))
+    test.isEqual("40858MiB", embedding(500, 2560))
+    test.isEqual("43008MiB", embedding(500, undefined))
+
+    direct := _mock()
+    rf.apply(direct, { directPerformanceSettings: true, cpu: 4, mem: 8, umap_neighbors: 500 }, "embedding")
+    test.isEqual(_gib(8), direct.calls.spec.onCPU.ram)
 }

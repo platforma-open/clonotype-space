@@ -13,37 +13,39 @@ f := exec.formula
 
 // Without resource formulas both CPU paths use 8 cores, with 64 GiB for sequence features.
 
-// Embeddings: CPU count sized off the parquet byte size (f.size), RAM off the vector length.
-// embeddingsRam(dims) -> the CPU RAM request for an embedding of vector length dims.
-// 2x measured need, which follows the vector length and not the row count: 3 GiB + 6.4 MiB per
-// dimension, at least 8 GiB. Without a known length: 20 GiB, enough for 2560 dimensions.
-embeddingsRam := func(dims) {
+// Embedding RAM starts at 3 GiB + 6.4 MiB per dimension, with an 8 GiB minimum.
+// Use 20 GiB when length is unknown, enough for 2560 dimensions.
+embeddingsRam := func(dims, extra) {
     d := is_undefined(dims) ? undefined : int(dims)
-    if is_undefined(d) || d <= 0 {
-        return "20GiB"
+    mib := 20 * 1024
+    if !is_undefined(d) && d > 0 {
+        mib = 3072 + (64 * d + 9) / 10
+        if mib < 8192 { mib = 8192 }
     }
-    mib := 3072 + (64 * d + 9) / 10
-    return string(mib < 8192 ? 8192 : mib) + "MiB"
+    // Interpolate from 1x at 15 neighbours to 2.1x at 500. Round up to whole MiB.
+    denominator := 10 * (500 - 15)
+    mib += (11 * extra * mib + denominator - 1) / denominator
+    return string(mib) + "MiB"
 }
 
-resourcesEmbeddings := func(builder, dims) {
+resourcesEmbeddings := func(builder, dims, extra) {
     size := f.size("input")
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(f.gib(4)).between(4, 16).staticFallback(8),
-            ram: embeddingsRam(dims)
+            ram: embeddingsRam(dims, extra)
         }
     })
 }
 
 // Sequence features: sized off the clonotype count (one TSV line each, f.lineCount).
-resourcesSeqFeatures := func(builder) {
+resourcesSeqFeatures := func(builder, extra) {
     size := f.lineCount("input")
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(250000).between(4, 16).staticFallback(8),
-            // 2x measured need, with 16 workers or with 500 neighbours
-            ram: size.times(1700).plus(f.gib(17)).staticFallback(f.gib(64))
+            // Each neighbour above 15 adds 14 bytes per input row.
+            ram: size.times(1700 + 14 * extra).plus(f.gib(17)).staticFallback(f.gib(64))
         }
     })
 }
@@ -70,10 +72,12 @@ apply := func(builder, args, inputMode) {
         }
     }
 
+    neighbours := is_undefined(args.umap_neighbors) ? 15 : int(args.umap_neighbors)
+    extra := neighbours > 15 ? neighbours - 15 : 0
     if inputMode == "embedding" {
-        builder = resourcesEmbeddings(builder, args.dims)
+        builder = resourcesEmbeddings(builder, args.dims, extra)
     } else {
-        builder = resourcesSeqFeatures(builder)
+        builder = resourcesSeqFeatures(builder, extra)
     }
     return builder
 }
@@ -138,8 +142,5 @@ export {
     // Exported for unit tests (resource-formula.test.tengo).
     usesGpu: usesGpu,
     cpuOnly: cpuOnly,
-    withFallbacksOn: withFallbacksOn,
-    resourcesEmbeddings: resourcesEmbeddings,
-    embeddingsRam: embeddingsRam,
-    resourcesSeqFeatures: resourcesSeqFeatures
+    withFallbacksOn: withFallbacksOn
 }
