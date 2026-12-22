@@ -104,8 +104,9 @@ OOM_RETRY_MULTIPLIER := 1.5
 //             OOM retry; OOM (host RAM) -> cpuMoreRam: the direct CPU allocation with twice the RAM.
 //             main.py itself falls back from cuML to CPU when VRAM is short.
 withFallbacksOn := func(builder, args, hasGpu, canRetry) {
-    // A backend without OOM reporting would start with the largest retry.
     // Keep the CPU alternative if the requested GPU is unavailable.
+    // Without OOM reporting, oomRetry() starts with the largest retry
+    // allocation. Keep the original request on unsupported queues.
     if !canRetry {
         if !usesGpu(args, hasGpu) {
             return builder
