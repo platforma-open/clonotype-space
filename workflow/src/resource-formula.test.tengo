@@ -1,5 +1,6 @@
 test := import("@platforma-sdk/workflow-tengo:test")
 exec := import("@platforma-sdk/workflow-tengo:exec")
+fallback := import("@platforma-sdk/workflow-tengo:exec.fallback")
 rf := import(":resource-formula")
 
 f := exec.formula
@@ -129,18 +130,30 @@ TestCpuOnly := func() {
     test.isTrue(is_undefined(spec.onGPU), "the CPU plan requests no GPU")
 }
 
+_checkRequests := func(b, expectedBytes) {
+    for i, bytes in expectedBytes {
+        if i > 0 {
+            entry := b._fallbackEntries().OOM[0]
+            test.isEqual("oomRetry" + string(i), entry.name)
+            b = entry.builder
+        }
+        test.isEqual(bytes, fallback.ramBytes(b._ramRequest()))
+    }
+    test.isTrue(is_undefined(b._fallbackEntries()), "no additional retries")
+}
+
 // A CPU plan retries OOM (and a Python MemoryError) with more RAM, in both sizing modes.
 TestWithFallbacksCpuPlan := func() {
-    for mode in ["embedding", "sequence-features"] {
+    // Without input metrics the sequence-features builder exposes its static fallback.
+    for mode, gib in { "embedding": 20, "sequence-features": 64 } {
         b := rf.withFallbacksOn(_umapBuilder({}, mode), {}, false, true)
-        entries := b._fallbackEntries()
-        test.isEqual("oomRetry1", entries.OOM[0].name)
-        test.isTrue(is_undefined(entries.GPUMissed), "a CPU plan has no GPU to miss")
+        _checkRequests(b, [_gib(gib), _gib(gib * 3 / 2), _gib(gib * 9 / 4)])
+        test.isTrue(is_undefined(b._fallbackEntries().GPUMissed), "a CPU plan has no GPU to miss")
     }
 
     direct := { directPerformanceSettings: true, requireGpu: false, cpu: 6, mem: 48 }
     b := rf.withFallbacksOn(_umapBuilder(direct, "embedding"), direct, false, true)
-    test.isEqual("oomRetry1", b._fallbackEntries().OOM[0].name)
+    _checkRequests(b, [_gib(48), _gib(72), _gib(108)])
 }
 
 // A GPU plan falls back to the direct CPU allocation when no GPU comes in time, and to twice its RAM
@@ -151,17 +164,20 @@ TestWithFallbacksGpuPlan := func() {
 
     test.isEqual("cpuOnly", entries.GPUMissed[0].name)
     test.isEqual("cpuMoreRam", entries.OOM[0].name)
-    test.isEqual("oomRetry1", entries.GPUMissed[0].builder._fallbackEntries().OOM[0].name)
+    _checkRequests(entries.GPUMissed[0].builder, [_gib(32), _gib(48), _gib(72)])
+    _checkRequests(entries.OOM[0].builder, [_gib(64)])
     test.isTrue(is_undefined(entries.SoftwareError), "a GPU plan has no OOM retry, so no memory-error handlers")
 }
 
 TestLegacyQueue := func() {
     b := rf.withFallbacksOn(_umapBuilder({}, "embedding"), {}, false, false)
-    test.isTrue(is_undefined(b._fallbackEntries()), "keep the original CPU allocation")
+    _checkRequests(b, [_gib(20)])
+    seq := rf.withFallbacksOn(_umapBuilder({}, "sequence-features"), {}, false, false)
+    _checkRequests(seq, [_gib(64)])
     gpu := rf.withFallbacksOn(_umapBuilder(_gpuArgs, "embedding"), _gpuArgs, true, false)
     entries := gpu._fallbackEntries()
     test.isTrue(is_undefined(entries.OOM), "no OOM plan on a legacy queue")
-    test.isTrue(is_undefined(entries.GPUMissed[0].builder._fallbackEntries()), "no retry on CPU fallback")
+    _checkRequests(entries.GPUMissed[0].builder, [_gib(32)])
 }
 
 TestFractionalRam := func() {
@@ -169,5 +185,5 @@ TestFractionalRam := func() {
     b := rf.withFallbacksOn(_umapBuilder(args, "embedding"), args, false, true)
     test.isEqual(_gib(9) / 2, b._ramRequest())
     test.isEqual(string(_gib(27) / 4) + "b", b._fallbackEntries().OOM[0].builder._ramRequest())
-    test.isEqual("oomRetry1", b._fallbackEntries().OOM[0].name)
+    _checkRequests(b, [_gib(9) / 2, _gib(27) / 4, _gib(81) / 8])
 }

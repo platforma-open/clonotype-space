@@ -108,7 +108,7 @@ OOM_RETRY_MULTIPLIER := 1.5
 withFallbacksOn := func(builder, args, hasGpu, canRetry) {
     // Keep the CPU alternative if the requested GPU is unavailable.
     // Without OOM reporting, oomRetry() starts with the largest retry
-    // allocation. Keep the original request on unsupported queues.
+    // allocation. Keep the initial request on unsupported queues.
     if !canRetry {
         if !usesGpu(args, hasGpu) {
             return builder
