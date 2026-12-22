@@ -11,6 +11,8 @@ units := import("@platforma-sdk/workflow-tengo:units")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 f := exec.formula
 
+// Without resource formulas both CPU paths use 8 cores, with 64 GiB for sequence features.
+
 // Embeddings: CPU count sized off the parquet byte size (f.size), RAM off the vector length.
 // embeddingsRam(dims) -> the CPU RAM request for an embedding of vector length dims.
 // 2x measured need, which follows the vector length and not the row count: 3 GiB + 6.4 MiB per
