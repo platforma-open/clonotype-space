@@ -15,7 +15,7 @@ f := exec.formula
 
 // Embedding RAM starts at 3 GiB + 6.4 MiB per dimension, with an 8 GiB minimum.
 // Use 20 GiB when length is unknown, enough for 2560 dimensions.
-embeddingsRam := func(dims, extra) {
+embeddingsRam := func(size, dims, extra) {
     d := is_undefined(dims) ? undefined : int(dims)
     mib := 20 * 1024
     if !is_undefined(d) && d > 0 {
@@ -25,7 +25,11 @@ embeddingsRam := func(dims, extra) {
     // Interpolate from 1x at 15 neighbours to 2.1x at 500. Round up to whole MiB.
     denominator := 10 * (500 - 15)
     mib += (11 * extra * mib + denominator - 1) / denominator
-    return string(mib) + "MiB"
+    // Pass B keeps raw vectors until their last duplicate. Allow one input
+    // file's worth of RAM on top of the fit budget for dense embeddings.
+    base := mib * units.MiB
+    fallback := base < 20 * units.GiB ? 20 * units.GiB : base
+    return size.plus(base).staticFallback(fallback)
 }
 
 resourcesEmbeddings := func(builder, dims, extra) {
@@ -33,7 +37,7 @@ resourcesEmbeddings := func(builder, dims, extra) {
     return builder.resources({
         onCPU: {
             cpu: size.dividedBy(f.gib(4)).between(4, 16).staticFallback(8),
-            ram: embeddingsRam(dims, extra)
+            ram: embeddingsRam(size, dims, extra)
         }
     })
 }

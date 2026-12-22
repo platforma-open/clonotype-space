@@ -46,7 +46,8 @@ TestResourcesEmbeddings := func() {
     test.isEqual(8,  f.fallbackOf(spec.onCPU.cpu))
 
     // onCPU.ram = 3GiB + 6.4MiB per dimension, at least 8GiB; 20GiB when the length is unknown
-    test.isEqual("11264MiB", spec.onCPU.ram)
+    test.isEqual(_gib(11), _eval(spec.onCPU.ram, F, 0, 0))
+    test.isEqual(_gib(20), f.fallbackOf(spec.onCPU.ram))
 
     test.isTrue(is_undefined(spec.onGPU), "data-driven embeddings request CPU only")
 }
@@ -87,10 +88,14 @@ TestApplyDirectNoGpu := func() {
 // -------- apply: data-driven mode routes by inputMode ------------------------
 
 TestApplyRoutesByInputMode := func() {
-    // embedding -> resourcesEmbeddings: onCPU.ram follows args.dims; onCPU.cpu reacts to SIZE.
+    // embedding -> resourcesEmbeddings: RAM follows dimensions and file size, even beyond 48 GiB.
     emb := _mock()
     rf.apply(emb, { dims: 2560 }, "embedding")
-    test.isEqual("19456MiB", emb.calls.spec.onCPU.ram)
+    ram := emb.calls.spec.onCPU.ram
+    test.isEqual(_gib(19), _eval(ram, "input.parquet", 0, 0))
+    // Widely separated duplicates can keep millions of vectors live at once.
+    test.isEqual(_gib(64), _eval(ram, "input.parquet", _gib(45), 0))
+    test.isEqual(_gib(119), _eval(ram, "input.parquet", _gib(100), 0))
     test.isEqual(16, _eval(emb.calls.spec.onCPU.cpu, "input.parquet", 100 * _gib(1), 0))       // size -> cap
 
     // sequence-features -> resourcesSeqFeatures: onCPU.ram reacts to LINECOUNT, ignores size.
@@ -193,23 +198,27 @@ TestNeighbourMemory := func() {
     embedding := func(n, dims) {
         b := _mock()
         rf.apply(b, { umap_neighbors: n, dims: dims }, "embedding")
-        return b.calls.spec.onCPU.ram
+        return _eval(b.calls.spec.onCPU.ram, "input.parquet", 0, 0) / 1048576
     }
 
     // Keep the original request through 15 neighbours.
     test.isEqual(_gib(17) + 1700 * 4000000, sequence(15))
     test.isEqual(sequence(15), sequence(2))
-    test.isEqual("8192MiB", embedding(15, 640))
-    test.isEqual("11264MiB", embedding(15, "1280"))
-    test.isEqual("20480MiB", embedding(15, undefined))
+    test.isEqual(8192, embedding(15, 640))
+    test.isEqual(11264, embedding(15, "1280"))
+    test.isEqual(20480, embedding(15, undefined))
     // 112 neighbours is one fifth of the way from 15 to 500.
     test.isEqual(sequence(15) + 14 * 97 * 4000000, sequence(112))
-    test.isEqual("9995MiB", embedding(112, 640))
+    test.isEqual(9995, embedding(112, 640))
+    // Backends without input size still need the full neighbour allowance.
+    wide := _mock()
+    rf.apply(wide, { dims: 2560, umap_neighbors: 500 }, "embedding")
+    test.isEqual(40858 * 1048576, f.fallbackOf(wide.calls.spec.onCPU.ram))
     // Stress cases at 500 neighbours, with the unknown-length fallback also scaled.
     test.isEqual(_gib(17) + 8490 * 4000000, sequence(500))
-    test.isEqual("17204MiB", embedding(500, 640))
-    test.isEqual("40858MiB", embedding(500, 2560))
-    test.isEqual("43008MiB", embedding(500, undefined))
+    test.isEqual(17204, embedding(500, 640))
+    test.isEqual(40858, embedding(500, 2560))
+    test.isEqual(43008, embedding(500, undefined))
 
     direct := _mock()
     rf.apply(direct, { directPerformanceSettings: true, cpu: 4, mem: 8, umap_neighbors: 500 }, "embedding")
