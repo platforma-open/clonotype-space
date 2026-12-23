@@ -9,6 +9,7 @@
 // k-mer → SVD → UMAP path; 'embedding' routes the exported Parquet matrix through main.py's
 // embedding feature path and stamps the embedding model on the output domain.
 
+units := import("@platforma-sdk/workflow-tengo:units")
 self := import("@platforma-sdk/workflow-tengo:tpl")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 ll := import("@platforma-sdk/workflow-tengo:ll")
@@ -187,7 +188,10 @@ self.body(func(inputs) {
 		{
 			splitDataAndSpec: true,
 			cpu: 1,
-			mem: "16GiB" // TODO: make this dynamic on input size
+			// Keep the 16 GiB initial grant and allow PTabler to retry on OOM.
+			memSlope: 0,
+			memIntercept: 16 * units.GiB,
+			memFloor: 16 * units.GiB
 		})
 
 	traceLabel := customBlockLabel || defaultBlockLabel
