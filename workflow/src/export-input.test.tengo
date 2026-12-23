@@ -1,0 +1,17 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+units := import("@platforma-sdk/workflow-tengo:units")
+exportInput := import(":export-input")
+
+TestTransferMemory := func() {
+	for gib in [1, 1.5, 2, 4.5, 16, 64] {
+		opts := {}
+		wf := {}
+		wf.mem = func(v) { opts.mem = v }
+		wf.memSlope = func(v) { opts.slope = v; return wf }
+		wf.memFloor = func(v) { opts.floor = v; return wf }
+		wf.memIntercept = func(v) { opts.intercept = v; return wf }
+		exportInput.size(wf, gib)
+		bytes := int(gib * units.GiB)
+		test.isEqual(gib < 2 ? { mem: bytes } : { slope: 0, floor: bytes, intercept: bytes }, opts)
+	}
+}

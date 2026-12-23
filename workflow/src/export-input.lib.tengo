@@ -1,0 +1,55 @@
+pt := import("@platforma-sdk/workflow-tengo:pt")
+units := import("@platforma-sdk/workflow-tengo:units")
+sizing := import("@platforma-sdk/workflow-tengo:pt.sizing")
+
+// Flat formulas preserve the initial request and allow OOM retries. The
+// model accepts smaller overrides than PT allows for formula intercepts.
+size := func(wf, gib) {
+	bytes := int(gib * units.GiB)
+	if gib < sizing.RAM_INTERCEPT_MIN_GIB {
+		wf.mem(bytes)
+	} else {
+		wf.memSlope(0).memFloor(bytes).memIntercept(bytes)
+	}
+}
+
+matrix := func(col, subset, gib, keyCol, dimCol, valueCol) {
+	wf := pt.workflow().cpu(4)
+	size(wf, gib)
+	entry := pt.p.column("embedding", col)
+	if !is_undefined(subset) {
+		entry = pt.p.inner(entry, pt.p.column("subset", subset))
+	}
+	wf.frame(entry).select(
+		pt.axis(col.spec.axesSpec[0]).alias(keyCol),
+		pt.axis(col.spec.axesSpec[1]).alias(dimCol),
+		pt.col("embedding").alias(valueCol)
+	).save("result.parquet")
+	return wf.run().getFile("result.parquet")
+}
+
+sequences := func(cols, subset) {
+	wf := pt.workflow().cpu(1)
+	size(wf, 16)
+	entries := []
+	headers := [pt.axis(cols[0].spec.axesSpec[0]).alias("clonotypeKey")]
+	for i, col in cols {
+		id := "col" + string(i)
+		entry := pt.p.column(id, col)
+		if !is_undefined(subset) {
+			// Filter each sequence before the full join. Some keys lack a sequence.
+			entry = pt.p.inner(entry, pt.p.column("flt" + string(i), subset))
+		}
+		entries = append(entries, entry)
+		headers = append(headers, pt.col(id).alias("sequence_" + string(i)))
+	}
+	frame := wf.frame(len(entries) == 1 ? entries[0] : pt.p.full(entries...))
+	if is_undefined(subset) {
+		// Only the plain TSV builder wrote quoted empty strings for missing values.
+		frame = frame.select(pt.sc.numeric().fillNull(""), pt.sc.string().fillNull(""))
+	}
+	frame.select(headers...).save("result.tsv")
+	return wf.run().getFile("result.tsv")
+}
+
+export { matrix: matrix, sequences: sequences, size: size }

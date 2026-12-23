@@ -9,6 +9,7 @@
 // k-mer → SVD → UMAP path; 'embedding' routes the exported Parquet matrix through main.py's
 // embedding feature path and stamps the embedding model on the output domain.
 
+units := import("@platforma-sdk/workflow-tengo:units")
 self := import("@platforma-sdk/workflow-tengo:tpl")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 ll := import("@platforma-sdk/workflow-tengo:ll")
@@ -16,6 +17,7 @@ render := import("@platforma-sdk/workflow-tengo:render")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
 pSpec := import("@platforma-sdk/workflow-tengo:pframes.spec")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
+exportInput := import(":export-input")
 umapConv := import(":pf-umap-conv")
 json := import("json")
 
@@ -129,29 +131,11 @@ self.body(func(inputs) {
 
 		// Build input TSV with clonotype id and selected sequence columns.
 		// Column data is a deferred reference here — the TSV builder consumes it lazily.
-		umapTable := undefined
-		addSequence := undefined
-		if is_undefined(filterColumn) {
-			umapTable = pframes.tsvFileBuilder()
-			addSequence = func(nr, seq) { umapTable.add(seq, {header: "sequence_" + string(nr)}) }
-		} else {
-			// Every column is its own filtered primary, full-joined: a clonotype may lack some sequences
-			umapTable = pframes.tableBuilder("tsv").setJoinMode("full")
-			addSequence = func(nr, seq) {
-				umapTable.addPrimary("col" + string(nr), {
-					__isPrimaryRef: "v1",
-					column: seq,
-					filter: filterColumn
-				}, {header: "sequence_" + string(nr)})
-			}
+		sequences := []
+		for seqRef in sequencesRef {
+			sequences = append(sequences, columns.getColumn(seqRef))
 		}
-		umapTable.setAxisHeader(datasetSpec.axesSpec[1].name, "clonotypeKey")
-		for nr, seqRef in sequencesRef {
-			addSequence(nr, columns.getColumn(seqRef))
-		}
-		umapTable.mem("16GiB") // TODO: make this dynamic on input size
-		umapTable.cpu(1)
-		umapTable = umapTable.build()
+		umapTable := exportInput.sequences(sequences, filterColumn)
 
 		// Run the UMAP exec template (deferred — its inputs await the TSV above).
 		// mem/cpu are passed via metaInputs so changes to them do not retrigger the umap template.
@@ -187,7 +171,10 @@ self.body(func(inputs) {
 		{
 			splitDataAndSpec: true,
 			cpu: 1,
-			mem: "16GiB" // TODO: make this dynamic on input size
+			// Keep the 16 GiB initial grant and allow PTabler to retry on OOM.
+			memSlope: 0,
+			memIntercept: 16 * units.GiB,
+			memFloor: 16 * units.GiB
 		})
 
 	traceLabel := customBlockLabel || defaultBlockLabel

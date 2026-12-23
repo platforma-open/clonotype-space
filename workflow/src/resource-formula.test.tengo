@@ -1,5 +1,6 @@
 test := import("@platforma-sdk/workflow-tengo:test")
 exec := import("@platforma-sdk/workflow-tengo:exec")
+fallback := import("@platforma-sdk/workflow-tengo:exec.fallback")
 rf := import(":resource-formula")
 
 f := exec.formula
@@ -35,7 +36,7 @@ _mock := func() {
 
 TestResourcesEmbeddings := func() {
     b := _mock()
-    rf.resourcesEmbeddings(b)
+    rf.apply(b, { dims: 1280 }, "embedding")
     spec := b.calls.spec
     F := "input.parquet"
 
@@ -44,10 +45,8 @@ TestResourcesEmbeddings := func() {
     test.isEqual(16, _eval(spec.onCPU.cpu, F, 100 * _gib(1), 0))    // huge -> cap
     test.isEqual(8,  f.fallbackOf(spec.onCPU.cpu))
 
-    // onCPU.ram = size + 12GiB bounded to [16, 48] GiB; fallback 20GiB (streaming: peak is fit-sample
-    // bounded, independent of N — no longer the old 12x eager-load multiple)
-    test.isEqual(_gib(16), _eval(spec.onCPU.ram, F, 0, 0))          // floor (0 + 12GiB -> floored to 16)
-    test.isEqual(_gib(48), _eval(spec.onCPU.ram, F, 100 * _gib(1), 0)) // cap
+    // onCPU.ram = 3GiB + 6.4MiB per dimension, at least 8GiB; 20GiB when the length is unknown
+    test.isEqual(_gib(11), _eval(spec.onCPU.ram, F, 0, 0))
     test.isEqual(_gib(20), f.fallbackOf(spec.onCPU.ram))
 
     test.isTrue(is_undefined(spec.onGPU), "data-driven embeddings request CPU only")
@@ -57,7 +56,7 @@ TestResourcesEmbeddings := func() {
 
 TestResourcesSeqFeatures := func() {
     b := _mock()
-    rf.resourcesSeqFeatures(b)
+    rf.apply(b, {}, "sequence-features")
     spec := b.calls.spec
     F := "input.tsv"
 
@@ -66,9 +65,9 @@ TestResourcesSeqFeatures := func() {
     test.isEqual(16, _eval(spec.onCPU.cpu, F, 0, 1000000000))     // huge -> cap
     test.isEqual(8,  f.fallbackOf(spec.onCPU.cpu))
 
-    // onCPU.ram = 4096*lineCount + 8GiB bounded to [16, 128] GiB; fallback 64GiB
-    test.isEqual(_gib(16),  _eval(spec.onCPU.ram, F, 0, 1000))     // floor
-    test.isEqual(_gib(128), _eval(spec.onCPU.ram, F, 0, 1000000000)) // cap
+    // onCPU.ram = 1700*lineCount + 17GiB, no upper limit; fallback 64GiB
+    test.isEqual(_gib(17) + 1700000,  _eval(spec.onCPU.ram, F, 0, 1000))
+    test.isEqual(_gib(17) + 1700 * 1000000000, _eval(spec.onCPU.ram, F, 0, 1000000000)) // no cap
     test.isEqual(_gib(64),  f.fallbackOf(spec.onCPU.ram))
 
     test.isTrue(is_undefined(spec.onGPU), "data-driven sequence features request CPU only")
@@ -81,7 +80,7 @@ TestApplyDirectNoGpu := func() {
     rf.apply(b, { directPerformanceSettings: true, requireGpu: false, mem: 48, cpu: 6 }, "sequence-features")
 
     spec := b.calls.spec
-    test.isEqual("48GiB", spec.onCPU.ram)
+    test.isEqual(_gib(48), spec.onCPU.ram)
     test.isEqual(6, spec.onCPU.cpu)
     test.isTrue(is_undefined(spec.onGPU), "no GPU requested when requireGpu is false")
 }
@@ -89,17 +88,21 @@ TestApplyDirectNoGpu := func() {
 // -------- apply: data-driven mode routes by inputMode ------------------------
 
 TestApplyRoutesByInputMode := func() {
-    // embedding -> resourcesEmbeddings: onCPU.ram reacts to SIZE, ignores lineCount.
+    // embedding -> resourcesEmbeddings: RAM follows dimensions and file size, even beyond 48 GiB.
     emb := _mock()
-    rf.apply(emb, {}, "embedding")
-    test.isEqual(_gib(48), _eval(emb.calls.spec.onCPU.ram, "input.parquet", 100 * _gib(1), 0)) // size -> cap
-    test.isEqual(_gib(16), _eval(emb.calls.spec.onCPU.ram, "input.parquet", 0, 1000000000))    // lineCount ignored -> floor
+    rf.apply(emb, { dims: 2560 }, "embedding")
+    ram := emb.calls.spec.onCPU.ram
+    test.isEqual(_gib(19), _eval(ram, "input.parquet", 0, 0))
+    // Widely separated duplicates can keep millions of vectors live at once.
+    test.isEqual(_gib(64), _eval(ram, "input.parquet", _gib(45), 0))
+    test.isEqual(_gib(119), _eval(ram, "input.parquet", _gib(100), 0))
+    test.isEqual(16, _eval(emb.calls.spec.onCPU.cpu, "input.parquet", 100 * _gib(1), 0))       // size -> cap
 
     // sequence-features -> resourcesSeqFeatures: onCPU.ram reacts to LINECOUNT, ignores size.
     seq := _mock()
     rf.apply(seq, {}, "sequence-features")
-    test.isEqual(_gib(128), _eval(seq.calls.spec.onCPU.ram, "input.tsv", 0, 1000000000))        // lineCount -> cap
-    test.isEqual(_gib(16),  _eval(seq.calls.spec.onCPU.ram, "input.tsv", 100 * _gib(1), 0))     // size ignored -> floor
+    test.isEqual(_gib(17) + 1700 * 1000000, _eval(seq.calls.spec.onCPU.ram, "input.tsv", 0, 1000000)) // lineCount
+    test.isEqual(_gib(17),  _eval(seq.calls.spec.onCPU.ram, "input.tsv", 100 * _gib(1), 0))     // size ignored
 }
 
 // -------- fallbacks: what runs when the UMAP exec fails -------------------------
@@ -123,33 +126,101 @@ TestCpuOnly := func() {
     rf.cpuOnly(b, { mem: 48, cpu: 6, gpuMemory: 24 }, 2)
 
     spec := b.calls.spec
-    test.isEqual("96GiB", spec.onCPU.ram)
+    test.isEqual(_gib(96), spec.onCPU.ram)
     test.isEqual(6, spec.onCPU.cpu)
     test.isTrue(is_undefined(spec.onGPU), "the CPU plan requests no GPU")
 }
 
+_checkRequests := func(b, expectedBytes) {
+    for i, bytes in expectedBytes {
+        if i > 0 {
+            entry := b._fallbackEntries().OOM[0]
+            test.isEqual("oomRetry" + string(i), entry.name)
+            b = entry.builder
+        }
+        test.isEqual(bytes, fallback.ramBytes(b._ramRequest()))
+    }
+    test.isTrue(is_undefined(b._fallbackEntries()), "no additional retries")
+}
+
 // A CPU plan retries OOM (and a Python MemoryError) with more RAM, in both sizing modes.
 TestWithFallbacksCpuPlan := func() {
-    for mode in ["embedding", "sequence-features"] {
-        b := rf.withFallbacksOn(_umapBuilder({}, mode), {}, false)
-        entries := b._fallbackEntries()
-        test.isEqual("oomRetry1", entries.OOM[0].name)
-        test.isTrue(is_undefined(entries.GPUMissed), "a CPU plan has no GPU to miss")
+    // Without input metrics the sequence-features builder exposes its static fallback.
+    for mode, gib in { "embedding": 20, "sequence-features": 64 } {
+        b := rf.withFallbacksOn(_umapBuilder({}, mode), {}, false, true)
+        _checkRequests(b, [_gib(gib), _gib(gib * 3 / 2), _gib(gib * 9 / 4)])
+        test.isTrue(is_undefined(b._fallbackEntries().GPUMissed), "a CPU plan has no GPU to miss")
     }
 
     direct := { directPerformanceSettings: true, requireGpu: false, cpu: 6, mem: 48 }
-    b := rf.withFallbacksOn(_umapBuilder(direct, "embedding"), direct, false)
-    test.isEqual("oomRetry1", b._fallbackEntries().OOM[0].name)
+    b := rf.withFallbacksOn(_umapBuilder(direct, "embedding"), direct, false, true)
+    _checkRequests(b, [_gib(48), _gib(72), _gib(108)])
 }
 
 // A GPU plan falls back to the direct CPU allocation when no GPU comes in time, and to twice its RAM
 // on a host OOM; the CPU plan keeps its own OOM retry.
 TestWithFallbacksGpuPlan := func() {
-    b := rf.withFallbacksOn(_umapBuilder(_gpuArgs, "embedding"), _gpuArgs, true)
+    b := rf.withFallbacksOn(_umapBuilder(_gpuArgs, "embedding"), _gpuArgs, true, true)
     entries := b._fallbackEntries()
 
     test.isEqual("cpuOnly", entries.GPUMissed[0].name)
     test.isEqual("cpuMoreRam", entries.OOM[0].name)
-    test.isEqual("oomRetry1", entries.GPUMissed[0].builder._fallbackEntries().OOM[0].name)
+    _checkRequests(entries.GPUMissed[0].builder, [_gib(32), _gib(48), _gib(72)])
+    _checkRequests(entries.OOM[0].builder, [_gib(64)])
     test.isTrue(is_undefined(entries.SoftwareError), "a GPU plan has no OOM retry, so no memory-error handlers")
+}
+
+TestLegacyQueue := func() {
+    b := rf.withFallbacksOn(_umapBuilder({}, "embedding"), {}, false, false)
+    _checkRequests(b, [_gib(20)])
+    seq := rf.withFallbacksOn(_umapBuilder({}, "sequence-features"), {}, false, false)
+    _checkRequests(seq, [_gib(64)])
+    gpu := rf.withFallbacksOn(_umapBuilder(_gpuArgs, "embedding"), _gpuArgs, true, false)
+    entries := gpu._fallbackEntries()
+    test.isTrue(is_undefined(entries.OOM), "no OOM plan on a legacy queue")
+    _checkRequests(entries.GPUMissed[0].builder, [_gib(32)])
+}
+
+TestFractionalRam := func() {
+    args := { directPerformanceSettings: true, cpu: 4, mem: 4.5 }
+    b := rf.withFallbacksOn(_umapBuilder(args, "embedding"), args, false, true)
+    test.isEqual(_gib(9) / 2, b._ramRequest())
+    test.isEqual(string(_gib(27) / 4) + "b", b._fallbackEntries().OOM[0].builder._ramRequest())
+    _checkRequests(b, [_gib(9) / 2, _gib(27) / 4, _gib(81) / 8])
+}
+
+TestNeighbourMemory := func() {
+    sequence := func(n) {
+        b := _mock()
+        rf.apply(b, { umap_neighbors: n }, "sequence-features")
+        return _eval(b.calls.spec.onCPU.ram, "input.tsv", 0, 4000000)
+    }
+    embedding := func(n, dims) {
+        b := _mock()
+        rf.apply(b, { umap_neighbors: n, dims: dims }, "embedding")
+        return _eval(b.calls.spec.onCPU.ram, "input.parquet", 0, 0) / 1048576
+    }
+
+    // Keep the original request through 15 neighbours.
+    test.isEqual(_gib(17) + 1700 * 4000000, sequence(15))
+    test.isEqual(sequence(15), sequence(2))
+    test.isEqual(8192, embedding(15, 640))
+    test.isEqual(11264, embedding(15, "1280"))
+    test.isEqual(20480, embedding(15, undefined))
+    // 112 neighbours is one fifth of the way from 15 to 500.
+    test.isEqual(sequence(15) + 14 * 97 * 4000000, sequence(112))
+    test.isEqual(9995, embedding(112, 640))
+    // Backends without input size still need the full neighbour allowance.
+    wide := _mock()
+    rf.apply(wide, { dims: 2560, umap_neighbors: 500 }, "embedding")
+    test.isEqual(40858 * 1048576, f.fallbackOf(wide.calls.spec.onCPU.ram))
+    // Stress cases at 500 neighbours, with the unknown-length fallback also scaled.
+    test.isEqual(_gib(17) + 8490 * 4000000, sequence(500))
+    test.isEqual(17204, embedding(500, 640))
+    test.isEqual(40858, embedding(500, 2560))
+    test.isEqual(43008, embedding(500, undefined))
+
+    direct := _mock()
+    rf.apply(direct, { directPerformanceSettings: true, cpu: 4, mem: 8, umap_neighbors: 500 }, "embedding")
+    test.isEqual(_gib(8), direct.calls.spec.onCPU.ram)
 }
