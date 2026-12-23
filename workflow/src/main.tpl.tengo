@@ -10,7 +10,7 @@ wf := import("@platforma-sdk/workflow-tengo:workflow")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 render := import("@platforma-sdk/workflow-tengo:render")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
-xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
+exportInput := import(":export-input")
 json := import("json")
 
 processTpl := assets.importTemplate(":process")
@@ -94,27 +94,7 @@ wf.body(func(args) {
 		valueCol := embSpec.annotations["pl7.app/label"]
 
 		// Long-format Parquet matrix
-		embeddingMatrix := undefined
-		if is_undefined(args.resolvedFilter) {
-			embeddingMatrix = xsv.exportFrame([embeddingCol], "parquet", {
-				mem: string(args.mem) + "GiB",
-				cpu: 4
-			})
-		} else {
-			// The same matrix restricted to the subset's clonotypes, with the headers exportFrame writes
-			matrixBuilder := pframes.tableBuilder("parquet")
-			matrixBuilder.addPrimary("embedding", {
-				__isPrimaryRef: "v1",
-				column: { spec: embSpec, data: embeddingCol.data },
-				filter: { spec: args.resolvedFilter.spec, data: args.resolvedFilter.data }
-			}, { header: valueCol })
-			matrixBuilder.setAxisHeader(embSpec.axesSpec[0], keyCol)
-			matrixBuilder.setAxisHeader(embSpec.axesSpec[1], dimCol)
-			matrixBuilder.mem(string(args.mem) + "GiB")
-			matrixBuilder.cpu(4)
-			embeddingMatrix = matrixBuilder.build()
-		}
-
+		embeddingMatrix := exportInput.matrix(embeddingCol, args.resolvedFilter, args.mem, keyCol, dimCol, valueCol)
 		processInputs.embeddingMatrix = embeddingMatrix
 		processInputs.embeddingModel = embeddingModel
 		processInputs.keyCol = keyCol

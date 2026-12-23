@@ -1,0 +1,24 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+file := import("@platforma-sdk/workflow-tengo:file")
+pt := import("@platforma-sdk/workflow-tengo:pt")
+exportInput := import(":export-input")
+
+self.defineOutputs("plain", "filtered", "single", "matrix", "restricted")
+self.body(func(inputs) {
+	col := func(id) { return { spec: inputs.specs[id], data: inputs[id] } }
+	cols := [col("first"), col("second")]
+	subset := col("subset")
+	readMatrix := func(filter, ram) {
+		matrix := exportInput.matrix(col("embedding"), filter, ram, "Key", "Dim", "Value")
+		wf := pt.workflow()
+		wf.frame(matrix, { xsvType: "parquet" }).save("matrix.tsv")
+		return file.exportFile(wf.run().getFile("matrix.tsv"))
+	}
+	return {
+		plain: file.exportFile(exportInput.sequences(cols, undefined)),
+		filtered: file.exportFile(exportInput.sequences(cols, subset)),
+		single: file.exportFile(exportInput.sequences([cols[0]], subset)),
+		matrix: readMatrix(undefined, 4),
+		restricted: readMatrix(subset, 1)
+	}
+})
